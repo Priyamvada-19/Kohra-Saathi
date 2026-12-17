@@ -1,0 +1,6 @@
+{
+  "name": "KOHRA SAATHI",
+  "description": "AI-powered winter journey risk intelligence and travel safety platform across India. Fog Ahead? Know Before You Go.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

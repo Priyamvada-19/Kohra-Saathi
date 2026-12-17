@@ -1,0 +1,151 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: KOHRA SAATHI - AWS Serverless Backend (Cognito, API Gateway, Python Lambda, DynamoDB, SNS, EventBridge)
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, staging, prod]
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 20
+    MemorySize: 256
+
+Resources:
+  # 1. Amazon Cognito Authentication
+  KohraUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub kohra-saathi-users-${EnvironmentName}
+      AutoVerifiedAttributes: [email]
+      UsernameAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - Name: name
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+
+  KohraUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub kohra-saathi-web-${EnvironmentName}
+      UserPoolId: !Ref KohraUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  # 2. Amazon DynamoDB Tables (Partitioned by userId for strict user isolation)
+  JourneysTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub kohra-saathi-journeys-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: journeyId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: journeyId
+          KeyType: RANGE
+
+  AlertsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub kohra-saathi-alerts-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: alertId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: alertId
+          KeyType: RANGE
+
+  # 3. Amazon SNS Topic for Journey Alerts
+  AlertsSnsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub kohra-saathi-alerts-${EnvironmentName}
+
+  # 4. API Gateway HTTP API with Cognito JWT Authorizer
+  KohraHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref EnvironmentName
+      Auth:
+        DefaultAuthorizer: CognitoJwtAuthorizer
+        Authorizers:
+          CognitoJwtAuthorizer:
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${KohraUserPool}
+              audience:
+                - !Ref KohraUserPoolClient
+            IdentitySource: $request.header.Authorization
+
+  # 5. Python Lambda Backend + EventBridge Scheduled Monitor
+  KohraBackendFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub kohra-saathi-engine-${EnvironmentName}
+      CodeUri: ../
+      Handler: backend.src.handlers.lambda_handler.handler
+      Environment:
+        Variables:
+          AWS_DYNAMODB_JOURNEYS_TABLE: !Ref JourneysTable
+          AWS_DYNAMODB_ALERTS_TABLE: !Ref AlertsTable
+          AWS_SNS_TOPIC_ARN: !Ref AlertsSnsTopic
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JourneysTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt AlertsSnsTopic.TopicName
+      Events:
+        HealthCheck:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KohraHttpApi
+            Path: /health
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        AssessJourney:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KohraHttpApi
+            Path: /assess
+            Method: POST
+        ScheduledMonitor:
+          Type: Schedule
+          Properties:
+            Schedule: rate(30 minutes)
+            Description: Periodic evaluation of monitored winter journeys
+
+Outputs:
+  ApiEndpoint:
+    Value: !Sub https://${KohraHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${EnvironmentName}
+  CognitoUserPoolId:
+    Value: !Ref KohraUserPool
+  CognitoClientId:
+    Value: !Ref KohraUserPoolClient
+  SnsTopicArn:
+    Value: !Ref AlertsSnsTopic
