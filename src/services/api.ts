@@ -23,6 +23,23 @@ export function getAuthToken(): string | null {
   return inMemoryToken;
 }
 
+export function getConfiguredApiBaseUrl(): string {
+  const raw = (import.meta.env?.VITE_API_BASE_URL as string | undefined) || '';
+  return raw.trim();
+}
+
+export function buildApiUrl(path: string, baseUrl: string = getConfiguredApiBaseUrl()): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const trimmedBase = baseUrl.trim().replace(/\/+$/, '');
+  if (!trimmedBase) {
+    return normalizedPath;
+  }
+  if (trimmedBase.endsWith('/api') && (normalizedPath === '/api' || normalizedPath.startsWith('/api/'))) {
+    return `${trimmedBase.slice(0, -4)}${normalizedPath}`;
+  }
+  return `${trimmedBase}${normalizedPath}`;
+}
+
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) {
@@ -32,7 +49,7 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
   }
 
-  const response = await fetch(path, { ...init, headers });
+  const response = await fetch(buildApiUrl(path), { ...init, headers });
   const text = await response.text();
   let data: any = {};
   if (text) {

@@ -1,66 +1,301 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: KOHRA SAATHI - AWS Serverless Backend (Cognito, API Gateway, Python Lambda, DynamoDB, SNS, EventBridge)
+Description: >
+  KOHRA SAATHI (ap-south-1) — Serverless API Gateway HTTP API, Container AWS Lambda
+  (Node.js 22 Express + Python 3.12 Deterministic Risk Engine via Lambda Web Adapter),
+  Seven Amazon DynamoDB Tables, SSM Parameter Store SecureString Secrets, CloudWatch Logs,
+  and Optional EventBridge Scheduled Monitoring.
 
 Parameters:
   EnvironmentName:
     Type: String
     Default: prod
     AllowedValues: [dev, staging, prod]
+    Description: Deployment environment suffix.
 
-Globals:
-  Function:
-    Runtime: python3.11
-    Timeout: 20
-    MemorySize: 256
+  ContainerImageUri:
+    Type: String
+    Default: ''
+    Description: >
+      Optional pre-built Amazon ECR container image URI (e.g.
+      <account>.dkr.ecr.ap-south-1.amazonaws.com/kohra-saathi:v1).
+      Leave empty when using `sam build` + `sam deploy --resolve-image-repos`.
+
+  FrontendAllowedOrigins:
+    Type: CommaDelimitedList
+    Default: https://localhost.invalid
+    Description: >
+      Explicit comma-separated browser origins allowed by API Gateway CORS and Express
+      ALLOWED_ORIGINS (e.g. https://main.d1234abcd.amplifyapp.com,https://kohrasaathi.in).
+      Wildcards (*) are rejected by backend CORS policy.
+
+  AppBaseUrl:
+    Type: String
+    Default: https://localhost.invalid
+    Description: Canonical public frontend URL used in outbound OTP emails.
+
+  EmailFrom:
+    Type: String
+    Default: KOHRA SAATHI <noreply@example.com>
+    Description: Verified Resend sender identity used for OTP delivery.
+
+  RoutingProvider:
+    Type: String
+    Default: osrm
+    AllowedValues: [osrm, google_routes, ors]
+    Description: Route geometry provider configured for backend routing.
+
+  OsrmBaseUrl:
+    Type: String
+    Default: https://router.project-osrm.org
+    Description: Base URL for OSRM routing service.
+
+  WeatherApiBaseUrl:
+    Type: String
+    Default: https://api.open-meteo.com/v1/forecast
+    Description: Base URL for Open-Meteo hourly forecast API.
+
+  GeocodingApiUrl:
+    Type: String
+    Default: https://geocoding-api.open-meteo.com/v1/search
+    Description: Base URL for Open-Meteo India geocoding API.
+
+  NominatimUserAgent:
+    Type: String
+    Default: KohraSaathi/1.0
+    Description: User-Agent header sent to OpenStreetMap Nominatim fallback.
+
+  SessionSecretParamName:
+    Type: String
+    Default: /kohra-saathi/prod/SESSION_SECRET
+    AllowedPattern: '^/[A-Za-z0-9_./-]+$'
+    Description: SSM Parameter Store SecureString name containing SESSION_SECRET.
+
+  OtpHmacSecretParamName:
+    Type: String
+    Default: /kohra-saathi/prod/OTP_HMAC_SECRET
+    AllowedPattern: '^/[A-Za-z0-9_./-]+$'
+    Description: SSM Parameter Store SecureString name containing OTP_HMAC_SECRET.
+
+  ResendApiKeyParamName:
+    Type: String
+    Default: /kohra-saathi/prod/RESEND_API_KEY
+    AllowedPattern: '^/[A-Za-z0-9_./-]+$'
+    Description: SSM Parameter Store SecureString name containing RESEND_API_KEY.
+
+  GeminiApiKeyParamName:
+    Type: String
+    Default: /kohra-saathi/prod/GEMINI_API_KEY
+    AllowedPattern: '^/[A-Za-z0-9_./-]+$'
+    Description: SSM Parameter Store SecureString name containing GEMINI_API_KEY.
+
+  ApiLambdaMemorySize:
+    Type: Number
+    Default: 512
+    MinValue: 256
+    MaxValue: 3008
+    Description: Memory (MB) allocated to the Express + Python risk-engine API Lambda.
+
+  ApiLambdaTimeout:
+    Type: Number
+    Default: 29
+    MinValue: 5
+    MaxValue: 29
+    Description: Timeout (seconds) for API Lambda (capped at API Gateway HTTP API 29s limit).
+
+  ApiReservedConcurrency:
+    Type: Number
+    Default: 10
+    MinValue: 1
+    MaxValue: 100
+    Description: Reserved concurrent executions capping API Lambda burst spend.
+
+  ApiThrottleRateLimit:
+    Type: Number
+    Default: 50
+    MinValue: 1
+    Description: Steady-state HTTP API requests per second per stage.
+
+  ApiThrottleBurstLimit:
+    Type: Number
+    Default: 100
+    MinValue: 1
+    Description: Maximum HTTP API burst requests allowed.
+
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90]
+    Description: CloudWatch Logs retention period (days) for API Gateway and Lambda logs.
+
+  EnablePointInTimeRecovery:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Enable DynamoDB Point-in-Time Recovery (disabled by default for cost control).
+
+  MonitoringScheduleEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Enable EventBridge periodic monitoring schedule (disabled by default).
+
+  MonitoringScheduleExpression:
+    Type: String
+    Default: rate(30 minutes)
+    Description: EventBridge schedule expression when MonitoringScheduleEnabled is true.
+
+  MonitoringLambdaMemorySize:
+    Type: Number
+    Default: 512
+    MinValue: 256
+    MaxValue: 3008
+    Description: Memory (MB) allocated to the scheduled monitoring Lambda.
+
+  MonitoringLambdaTimeout:
+    Type: Number
+    Default: 120
+    MinValue: 10
+    MaxValue: 900
+    Description: Timeout (seconds) for scheduled journey monitoring cycles.
+
+  BudgetMonthlyLimitUsd:
+    Type: Number
+    Default: 10
+    MinValue: 1
+    MaxValue: 500
+    Description: Monthly AWS Budgets threshold (USD) when BudgetAlertEmail is set.
+
+  BudgetAlertEmail:
+    Type: String
+    Default: ''
+    Description: Optional email address for AWS Budgets cost alerts (empty disables Budget creation).
+
+Conditions:
+  HasContainerImageUri: !Not [!Equals [!Ref ContainerImageUri, '']]
+  EnablePitr: !Equals [!Ref EnablePointInTimeRecovery, 'true']
+  CreateMonitorSchedule: !Equals [!Ref MonitoringScheduleEnabled, 'true']
+  CreateMonthlyBudget: !Not [!Equals [!Ref BudgetAlertEmail, '']]
 
 Resources:
-  # 1. Amazon Cognito Authentication
-  KohraUserPool:
-    Type: AWS::Cognito::UserPool
+  # ----------------------------------------------------------------------------
+  # 1. SEVEN AMAZON DYNAMODB TABLES (Exact Phase 6B Repository Schemas)
+  # ----------------------------------------------------------------------------
+  UsersTable:
+    Type: AWS::DynamoDB::Table
     Properties:
-      UserPoolName: !Sub kohra-saathi-users-${EnvironmentName}
-      AutoVerifiedAttributes: [email]
-      UsernameAttributes: [email]
-      Policies:
-        PasswordPolicy:
-          MinimumLength: 8
-          RequireLowercase: true
-          RequireUppercase: true
-          RequireNumbers: true
-          RequireSymbols: false
-      Schema:
-        - Name: name
-          AttributeDataType: String
-          Required: true
-          Mutable: true
+      TableName: !Sub kohra-saathi-users-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [EnablePitr, true, false]
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: email
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: EmailIndex
+          KeySchema:
+            - AttributeName: email
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
 
-  KohraUserPoolClient:
-    Type: AWS::Cognito::UserPoolClient
+  EmailLookupTable:
+    Type: AWS::DynamoDB::Table
     Properties:
-      ClientName: !Sub kohra-saathi-web-${EnvironmentName}
-      UserPoolId: !Ref KohraUserPool
-      GenerateSecret: false
-      ExplicitAuthFlows:
-        - ALLOW_USER_SRP_AUTH
-        - ALLOW_USER_PASSWORD_AUTH
-        - ALLOW_REFRESH_TOKEN_AUTH
+      TableName: !Sub kohra-saathi-email-lookup-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [EnablePitr, true, false]
+      AttributeDefinitions:
+        - AttributeName: email
+          AttributeType: S
+      KeySchema:
+        - AttributeName: email
+          KeyType: HASH
 
-  # 2. Amazon DynamoDB Tables (Partitioned by userId for strict user isolation)
+  OtpsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub kohra-saathi-otps-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [EnablePitr, true, false]
+      AttributeDefinitions:
+        - AttributeName: scopeKey
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: scopeKey
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttlEpoch
+        Enabled: true
+
   JourneysTable:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: !Sub kohra-saathi-journeys-${EnvironmentName}
       BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [EnablePitr, true, false]
       AttributeDefinitions:
         - AttributeName: userId
           AttributeType: S
         - AttributeName: journeyId
           AttributeType: S
+        - AttributeName: monitoredPartition
+          AttributeType: S
+        - AttributeName: monitoredDepartureIso
+          AttributeType: S
       KeySchema:
         - AttributeName: userId
           KeyType: HASH
         - AttributeName: journeyId
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: MonitoredJourneysIndex
+          KeySchema:
+            - AttributeName: monitoredPartition
+              KeyType: HASH
+            - AttributeName: monitoredDepartureIso
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  AssessmentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub kohra-saathi-assessments-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [EnablePitr, true, false]
+      AttributeDefinitions:
+        - AttributeName: userJourneyKey
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userJourneyKey
+          KeyType: HASH
+        - AttributeName: sk
           KeyType: RANGE
 
   AlertsTable:
@@ -68,84 +303,418 @@ Resources:
     Properties:
       TableName: !Sub kohra-saathi-alerts-${EnvironmentName}
       BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [EnablePitr, true, false]
       AttributeDefinitions:
         - AttributeName: userId
           AttributeType: S
-        - AttributeName: alertId
+        - AttributeName: sk
           AttributeType: S
       KeySchema:
         - AttributeName: userId
           KeyType: HASH
-        - AttributeName: alertId
+        - AttributeName: sk
           KeyType: RANGE
 
-  # 3. Amazon SNS Topic for Journey Alerts
-  AlertsSnsTopic:
-    Type: AWS::SNS::Topic
+  HazardsTable:
+    Type: AWS::DynamoDB::Table
     Properties:
-      TopicName: !Sub kohra-saathi-alerts-${EnvironmentName}
+      TableName: !Sub kohra-saathi-hazards-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [EnablePitr, true, false]
+      AttributeDefinitions:
+        - AttributeName: regionScope
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: hazardId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: regionScope
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: UserHazardsIndex
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: hazardId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttlEpoch
+        Enabled: true
 
-  # 4. API Gateway HTTP API with Cognito JWT Authorizer
+  # ----------------------------------------------------------------------------
+  # 2. CLOUDWATCH LOG GROUPS (Explicit Retention for Cost Control)
+  # ----------------------------------------------------------------------------
+  HttpApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/apigateway/kohra-saathi-http-${EnvironmentName}
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/kohra-saathi-api-${EnvironmentName}
+      RetentionInDays: !Ref LogRetentionDays
+
+  MonitorLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/kohra-saathi-monitor-${EnvironmentName}
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ----------------------------------------------------------------------------
+  # 3. LEAST-PRIVILEGE IAM EXECUTION ROLES
+  # ----------------------------------------------------------------------------
+  KohraApiExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub kohra-saathi-api-role-${EnvironmentName}-${AWS::Region}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsWrite
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/kohra-saathi-api-${EnvironmentName}:*
+        - PolicyName: DynamoDBSevenTablesCrud
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource:
+                  - !GetAtt UsersTable.Arn
+                  - !Sub ${UsersTable.Arn}/index/EmailIndex
+                  - !GetAtt JourneysTable.Arn
+                  - !Sub ${JourneysTable.Arn}/index/MonitoredJourneysIndex
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:ConditionCheckItem
+                Resource: !GetAtt EmailLookupTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource: !GetAtt OtpsTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:Query
+                Resource: !GetAtt AssessmentsTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource: !GetAtt AlertsTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource:
+                  - !GetAtt HazardsTable.Arn
+                  - !Sub ${HazardsTable.Arn}/index/UserHazardsIndex
+        - PolicyName: SsmParameterStoreSecretsRead
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SessionSecretParamName}
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${OtpHmacSecretParamName}
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ResendApiKeyParamName}
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GeminiApiKeyParamName}
+
+  KohraMonitorExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub kohra-saathi-monitor-role-${EnvironmentName}-${AWS::Region}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsWrite
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/kohra-saathi-monitor-${EnvironmentName}:*
+        - PolicyName: DynamoDBMonitoringLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                Resource: !GetAtt UsersTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                  - dynamodb:UpdateItem
+                Resource:
+                  - !GetAtt JourneysTable.Arn
+                  - !Sub ${JourneysTable.Arn}/index/MonitoredJourneysIndex
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:ConditionCheckItem
+                Resource: !GetAtt AlertsTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource: !GetAtt HazardsTable.Arn
+
+  # ----------------------------------------------------------------------------
+  # 4. AMAZON API GATEWAY HTTP API (No Cognito — Express Handles Auth)
+  # ----------------------------------------------------------------------------
   KohraHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
-      StageName: !Ref EnvironmentName
-      Auth:
-        DefaultAuthorizer: CognitoJwtAuthorizer
-        Authorizers:
-          CognitoJwtAuthorizer:
-            JwtConfiguration:
-              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${KohraUserPool}
-              audience:
-                - !Ref KohraUserPoolClient
-            IdentitySource: $request.header.Authorization
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins: !Ref FrontendAllowedOrigins
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - DELETE
+          - OPTIONS
+        MaxAge: 600
+        AllowCredentials: false
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: !Ref ApiThrottleBurstLimit
+        ThrottlingRateLimit: !Ref ApiThrottleRateLimit
+      AccessLogSettings:
+        DestinationArn: !GetAtt HttpApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","routeKey":"$context.routeKey","status":"$context.status","protocol":"$context.protocol","responseLength":"$context.responseLength","integrationLatency":"$context.integrationLatency"}'
 
-  # 5. Python Lambda Backend + EventBridge Scheduled Monitor
-  KohraBackendFunction:
+  # ----------------------------------------------------------------------------
+  # 5. CONTAINER AWS LAMBDA FUNCTIONS (Node.js 22 Express + Python 3.12 Engine)
+  # ----------------------------------------------------------------------------
+  KohraApiFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      DockerTag: !Sub kohra-saathi-${EnvironmentName}
+      DockerContext: ..
+      Dockerfile: Dockerfile
     Properties:
-      FunctionName: !Sub kohra-saathi-engine-${EnvironmentName}
-      CodeUri: ../
-      Handler: backend.src.handlers.lambda_handler.handler
+      FunctionName: !Sub kohra-saathi-api-${EnvironmentName}
+      PackageType: Image
+      ImageUri: !If [HasContainerImageUri, !Ref ContainerImageUri, !Ref 'AWS::NoValue']
+      Role: !GetAtt KohraApiExecutionRole.Arn
+      MemorySize: !Ref ApiLambdaMemorySize
+      Timeout: !Ref ApiLambdaTimeout
+      ReservedConcurrentExecutions: !Ref ApiReservedConcurrency
+      LoggingConfig:
+        LogGroup: !Ref ApiLambdaLogGroup
       Environment:
         Variables:
+          NODE_ENV: production
+          PORT: '8080'
+          AWS_LWA_PORT: '8080'
+          AWS_LWA_READINESS_CHECK_PATH: /api/health
+          AWS_LWA_READINESS_CHECK_PORT: '8080'
+          AWS_LWA_INVOKE_MODE: buffered
+          DISABLE_LOCAL_MONITOR_SCHEDULER: 'true'
+          DATA_STORE: dynamodb
+          AWS_DYNAMODB_USERS_TABLE: !Ref UsersTable
+          AWS_DYNAMODB_EMAIL_LOOKUP_TABLE: !Ref EmailLookupTable
+          AWS_DYNAMODB_OTPS_TABLE: !Ref OtpsTable
           AWS_DYNAMODB_JOURNEYS_TABLE: !Ref JourneysTable
+          AWS_DYNAMODB_ASSESSMENTS_TABLE: !Ref AssessmentsTable
           AWS_DYNAMODB_ALERTS_TABLE: !Ref AlertsTable
-          AWS_SNS_TOPIC_ARN: !Ref AlertsSnsTopic
-      Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref JourneysTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref AlertsTable
-        - SNSPublishMessagePolicy:
-            TopicName: !GetAtt AlertsSnsTopic.TopicName
+          AWS_DYNAMODB_HAZARDS_TABLE: !Ref HazardsTable
+          APP_URL: !Ref AppBaseUrl
+          APP_BASE_URL: !Ref AppBaseUrl
+          ALLOWED_ORIGINS: !Join [',', !Ref FrontendAllowedOrigins]
+          EMAIL_FROM: !Ref EmailFrom
+          ROUTING_PROVIDER: !Ref RoutingProvider
+          OSRM_BASE_URL: !Ref OsrmBaseUrl
+          WEATHER_API_BASE_URL: !Ref WeatherApiBaseUrl
+          GEOCODING_API_URL: !Ref GeocodingApiUrl
+          NOMINATIM_USER_AGENT: !Ref NominatimUserAgent
+          SSM_SESSION_SECRET_PARAM: !Ref SessionSecretParamName
+          SSM_OTP_HMAC_SECRET_PARAM: !Ref OtpHmacSecretParamName
+          SSM_RESEND_API_KEY_PARAM: !Ref ResendApiKeyParamName
+          SSM_GEMINI_API_KEY_PARAM: !Ref GeminiApiKeyParamName
       Events:
-        HealthCheck:
+        ApiProxy:
           Type: HttpApi
           Properties:
             ApiId: !Ref KohraHttpApi
-            Path: /health
-            Method: GET
-            Auth:
-              Authorizer: NONE
-        AssessJourney:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref KohraHttpApi
-            Path: /assess
-            Method: POST
+            Path: /api/{proxy+}
+            Method: ANY
+
+  KohraMonitorFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerTag: !Sub kohra-saathi-${EnvironmentName}
+      DockerContext: ..
+      Dockerfile: Dockerfile
+    Properties:
+      FunctionName: !Sub kohra-saathi-monitor-${EnvironmentName}
+      PackageType: Image
+      ImageUri: !If [HasContainerImageUri, !Ref ContainerImageUri, !Ref 'AWS::NoValue']
+      ImageConfig:
+        Command:
+          - node
+          - dist-server/monitorLambda.mjs
+      Role: !GetAtt KohraMonitorExecutionRole.Arn
+      MemorySize: !Ref MonitoringLambdaMemorySize
+      Timeout: !Ref MonitoringLambdaTimeout
+      ReservedConcurrentExecutions: 1
+      LoggingConfig:
+        LogGroup: !Ref MonitorLambdaLogGroup
+      Environment:
+        Variables:
+          NODE_ENV: production
+          PORT: '8080'
+          AWS_LWA_PORT: '8080'
+          AWS_LWA_READINESS_CHECK_PATH: /api/health
+          AWS_LWA_READINESS_CHECK_PORT: '8080'
+          AWS_LWA_INVOKE_MODE: buffered
+          AWS_LWA_PASS_THROUGH_PATH: /_internal/monitor
+          DISABLE_LOCAL_MONITOR_SCHEDULER: 'true'
+          DATA_STORE: dynamodb
+          AWS_DYNAMODB_USERS_TABLE: !Ref UsersTable
+          AWS_DYNAMODB_EMAIL_LOOKUP_TABLE: !Ref EmailLookupTable
+          AWS_DYNAMODB_OTPS_TABLE: !Ref OtpsTable
+          AWS_DYNAMODB_JOURNEYS_TABLE: !Ref JourneysTable
+          AWS_DYNAMODB_ASSESSMENTS_TABLE: !Ref AssessmentsTable
+          AWS_DYNAMODB_ALERTS_TABLE: !Ref AlertsTable
+          AWS_DYNAMODB_HAZARDS_TABLE: !Ref HazardsTable
+          WEATHER_API_BASE_URL: !Ref WeatherApiBaseUrl
+      Events:
         ScheduledMonitor:
           Type: Schedule
           Properties:
-            Schedule: rate(30 minutes)
-            Description: Periodic evaluation of monitored winter journeys
+            Name: !Sub kohra-saathi-monitor-${EnvironmentName}
+            Description: Periodic Kohra Saathi fog risk evaluation across active monitored journeys
+            Schedule: !Ref MonitoringScheduleExpression
+            Enabled: !If [CreateMonitorSchedule, true, false]
+
+  # ----------------------------------------------------------------------------
+  # 6. OPTIONAL AWS BUDGET COST ALERT (Active only when BudgetAlertEmail set)
+  # ----------------------------------------------------------------------------
+  KohraMonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Condition: CreateMonthlyBudget
+    Properties:
+      Budget:
+        BudgetName: !Sub kohra-saathi-${EnvironmentName}-monthly-cap
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref BudgetMonthlyLimitUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetAlertEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetAlertEmail
 
 Outputs:
   ApiEndpoint:
-    Value: !Sub https://${KohraHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${EnvironmentName}
-  CognitoUserPoolId:
-    Value: !Ref KohraUserPool
-  CognitoClientId:
-    Value: !Ref KohraUserPoolClient
-  SnsTopicArn:
-    Value: !Ref AlertsSnsTopic
+    Description: Public HTTPS API Gateway HTTP API endpoint URL (set VITE_API_BASE_URL to this in Amplify)
+    Value: !Sub https://${KohraHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+
+  HttpApiId:
+    Description: Amazon API Gateway HTTP API ID
+    Value: !Ref KohraHttpApi
+
+  ApiFunctionName:
+    Description: Backend Express + Python Risk Engine Lambda function name
+    Value: !Ref KohraApiFunction
+
+  MonitorFunctionName:
+    Description: EventBridge scheduled monitoring Lambda function name (schedule disabled by default)
+    Value: !Ref KohraMonitorFunction
+
+  MonitoringScheduleEnabled:
+    Description: Whether EventBridge periodic monitoring is enabled
+    Value: !Ref MonitoringScheduleEnabled
+
+  UsersTableName:
+    Value: !Ref UsersTable
+  EmailLookupTableName:
+    Value: !Ref EmailLookupTable
+  OtpsTableName:
+    Value: !Ref OtpsTable
+  JourneysTableName:
+    Value: !Ref JourneysTable
+  AssessmentsTableName:
+    Value: !Ref AssessmentsTable
+  AlertsTableName:
+    Value: !Ref AlertsTable
+  HazardsTableName:
+    Value: !Ref HazardsTable
+
+  HttpApiAccessLogGroupName:
+    Value: !Ref HttpApiAccessLogGroup
+  ApiLambdaLogGroupName:
+    Value: !Ref ApiLambdaLogGroup
+  MonitorLambdaLogGroupName:
+    Value: !Ref MonitorLambdaLogGroup

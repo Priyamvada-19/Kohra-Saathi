@@ -1,0 +1,29 @@
+version: 1
+# ==============================================================================
+# KOHRA SAATHI — AWS Amplify Hosting Build Specification (Frontend Only)
+# Configure public VITE_* environment variables in Amplify Console:
+#   - VITE_API_BASE_URL=https://<api-id>.execute-api.ap-south-1.amazonaws.com
+#   - VITE_MAP_TILE_URL=https://tile.openstreetmap.org/{z}/{x}/{y}.png (optional)
+#   - VITE_MAP_TILE_ATTRIBUTION=... (optional)
+# Never add backend secrets (SESSION_SECRET, RESEND_API_KEY, GEMINI_API_KEY) here.
+# ==============================================================================
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+    build:
+      commands:
+        - npm run build
+  artifacts:
+    baseDirectory: dist
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - node_modules/**/*

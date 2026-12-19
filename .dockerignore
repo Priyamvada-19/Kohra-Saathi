@@ -1,0 +1,40 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+dist-server/
+build/
+coverage/
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# Local SQLite database & logs
+data/
+*.sqlite
+*.sqlite3
+*.db
+*.log
+npm-debug.log*
+
+# OS, Git & editor files
+.git/
+.gitignore
+.DS_Store
+.aistudio/
+__pycache__/
+*.pyc
+*.pyo
+
+# Frontend source (hosted separately on AWS Amplify) & tests/docs
+src/
+index.html
+vite.config.ts
+backend/tests/
+docs/
+infrastructure/
+README.md
+amplify.yml
+metadata.json
+bun.lock
