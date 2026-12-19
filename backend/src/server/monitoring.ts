@@ -1,15 +1,10 @@
 import crypto from 'node:crypto';
-import { db } from './db.ts';
+import { getDataStore, type DbHazard, type DbJourney } from './db.ts';
 import { fetchOpenMeteoForSegments } from './integrations/weather.ts';
 import { runPythonRiskEngine, type EngineSegmentPayload } from './integrations/pythonEngine.ts';
 import { haversineKm, type RouteSegmentPoint } from './integrations/routing.ts';
 
-export function getActiveHazardsNearPoint(lat: number, lon: number, radiusKm = 18) {
-  const nowIso = new Date().toISOString();
-  const rows = db
-    .prepare('SELECT * FROM hazards WHERE expires_at > ? ORDER BY reported_at DESC')
-    .all(nowIso) as Array<any>;
-
+function filterHazardsNearPoint(rows: DbHazard[], lat: number, lon: number, radiusKm = 18) {
   return rows
     .map((h) => ({
       ...h,
@@ -18,15 +13,25 @@ export function getActiveHazardsNearPoint(lat: number, lon: number, radiusKm = 1
     .filter((h) => h.distance_km <= radiusKm);
 }
 
+export async function getActiveHazardsNearPoint(lat: number, lon: number, radiusKm = 18) {
+  const nowIso = new Date().toISOString();
+  const rows = await getDataStore().hazards.listActive(nowIso, 250);
+  return filterHazardsNearPoint(rows, lat, lon, radiusKm);
+}
+
 export async function assessRouteSegmentsWithEngine(params: {
   segments: RouteSegmentPoint[];
   travelMode: 'car' | 'bus' | 'two_wheeler' | 'other';
 }) {
-  const weatherRecords = await fetchOpenMeteoForSegments(params.segments);
+  const nowIso = new Date().toISOString();
+  const [weatherRecords, activeHazards] = await Promise.all([
+    fetchOpenMeteoForSegments(params.segments),
+    getDataStore().hazards.listActive(nowIso, 250),
+  ]);
 
   const enginePayload: EngineSegmentPayload[] = params.segments.map((seg, idx) => {
     const w = weatherRecords[idx];
-    const nearbyHazards = getActiveHazardsNearPoint(seg.latitude, seg.longitude, 18).map((h) => ({
+    const nearbyHazards = filterHazardsNearPoint(activeHazards, seg.latitude, seg.longitude, 18).map((h) => ({
       category: String(h.category),
       severity: String(h.severity),
       distance_km: Math.round(h.distance_km * 10) / 10,
@@ -66,7 +71,7 @@ export async function assessRouteSegmentsWithEngine(params: {
   return { assessment, weatherRecords };
 }
 
-function createDeduplicatedAlert(params: {
+async function createDeduplicatedAlert(params: {
   userId: string;
   journeyId: string;
   alertType: string;
@@ -76,36 +81,23 @@ function createDeduplicatedAlert(params: {
   dedupeKey: string;
   channel: string;
 }) {
-  const existing = db
-    .prepare('SELECT id FROM alerts WHERE user_id = ? AND dedupe_key = ?')
-    .get(params.userId, params.dedupeKey);
-  if (existing) {
-    return null;
-  }
-  const id = crypto.randomUUID();
-  const createdAt = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO alerts (id, user_id, journey_id, alert_type, journey_title, triggering_condition, source_timestamp, dedupe_key, is_read, delivery_channel, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-  ).run(
-    id,
-    params.userId,
-    params.journeyId,
-    params.alertType,
-    params.journeyTitle,
-    params.triggeringCondition,
-    params.sourceTimestamp,
-    params.dedupeKey,
-    params.channel,
-    createdAt,
-  );
-  return { id, createdAt };
+  return getDataStore().alerts.createDeduplicated({
+    id: crypto.randomUUID(),
+    userId: params.userId,
+    journeyId: params.journeyId,
+    alertType: params.alertType,
+    journeyTitle: params.journeyTitle,
+    triggeringCondition: params.triggeringCondition,
+    sourceTimestamp: params.sourceTimestamp,
+    dedupeKey: params.dedupeKey,
+    deliveryChannel: params.channel,
+    createdAtIso: new Date().toISOString(),
+  });
 }
 
-export async function runMonitorCheckForJourney(journeyRow: any) {
-  const user = db
-    .prepare('SELECT id, email, risk_alert_threshold, alert_email_enabled, alert_inapp_enabled FROM users WHERE id = ?')
-    .get(journeyRow.user_id) as any;
+export async function runMonitorCheckForJourney(journeyRow: DbJourney | any) {
+  const store = getDataStore();
+  const user = await store.users.findById(journeyRow.user_id);
   if (!user) return null;
 
   const prevAssessment = journeyRow.last_assessment_json ? JSON.parse(journeyRow.last_assessment_json) : null;
@@ -128,11 +120,7 @@ export async function runMonitorCheckForJourney(journeyRow: any) {
   const nowIso = new Date().toISOString();
   // Only persist/alert if fresh assessment succeeded (incomplete assessments never trigger false risk-change alerts)
   if (assessment.assessment_status === 'incomplete' || assessment.risk_score === null) {
-    db.prepare('UPDATE journeys SET last_checked_at = ?, updated_at = ? WHERE id = ?').run(
-      nowIso,
-      nowIso,
-      journeyRow.id,
-    );
+    await store.journeys.updateMonitorCheckOnly(user.id, journeyRow.id, nowIso);
     return { assessment, alertsCreated: 0 };
   }
 
@@ -146,7 +134,7 @@ export async function runMonitorCheckForJourney(journeyRow: any) {
 
   // 1. Significant risk increase alert (>= 12 points jump or crossing user threshold)
   if (prevScore !== null && newScore - prevScore >= 12) {
-    const created = createDeduplicatedAlert({
+    const created = await createDeduplicatedAlert({
       userId: user.id,
       journeyId: journeyRow.id,
       alertType: 'Risk Escalation',
@@ -158,7 +146,7 @@ export async function runMonitorCheckForJourney(journeyRow: any) {
     });
     if (created) alertsCreated++;
   } else if (newScore >= threshold) {
-    const created = createDeduplicatedAlert({
+    const created = await createDeduplicatedAlert({
       userId: user.id,
       journeyId: journeyRow.id,
       alertType: 'Threshold Alert',
@@ -174,7 +162,7 @@ export async function runMonitorCheckForJourney(journeyRow: any) {
   // 2. Departure reminder (within 3 hours before departure)
   const msUntilDep = new Date(journeyRow.departure_iso).getTime() - Date.now();
   if (msUntilDep > 0 && msUntilDep <= 3 * 60 * 60 * 1000) {
-    const created = createDeduplicatedAlert({
+    const created = await createDeduplicatedAlert({
       userId: user.id,
       journeyId: journeyRow.id,
       alertType: 'Departure Reminder',
@@ -187,21 +175,57 @@ export async function runMonitorCheckForJourney(journeyRow: any) {
     if (created) alertsCreated++;
   }
 
-  db.prepare(
-    `UPDATE journeys
-     SET last_risk_score = ?, last_risk_category = ?, last_confidence_score = ?, last_assessment_json = ?, last_checked_at = ?, updated_at = ?
-     WHERE id = ?`,
-  ).run(
-    newScore,
-    assessment.risk_category,
-    assessment.confidence_score,
-    JSON.stringify(assessment),
-    nowIso,
-    nowIso,
-    journeyRow.id,
-  );
+  await store.journeys.updateAssessmentForUser(user.id, journeyRow.id, {
+    lastRiskScore: newScore,
+    lastRiskCategory: assessment.risk_category,
+    lastConfidenceScore: assessment.confidence_score,
+    lastAssessmentJson: JSON.stringify(assessment),
+    lastCheckedAtIso: nowIso,
+    updatedAtIso: nowIso,
+  });
 
   return { assessment, alertsCreated };
+}
+
+export async function runScheduledMonitoringCycle(options?: { ignoreInterval?: boolean }) {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const monitored = await getDataStore().journeys.listActiveMonitored(nowIso);
+
+  let evaluated = 0;
+  let skippedInterval = 0;
+  let alertsCreated = 0;
+  let errors = 0;
+
+  for (const j of monitored) {
+    if (!options?.ignoreInterval && j.last_checked_at) {
+      const intervalMs = Math.max(15, Number(j.monitor_interval_min || 60)) * 60 * 1000;
+      const elapsedMs = nowMs - new Date(j.last_checked_at).getTime();
+      if (Number.isFinite(elapsedMs) && elapsedMs < intervalMs - 30_000) {
+        skippedInterval++;
+        continue;
+      }
+    }
+    try {
+      const res = await runMonitorCheckForJourney(j);
+      evaluated++;
+      if (res && typeof res.alertsCreated === 'number') {
+        alertsCreated += res.alertsCreated;
+      }
+    } catch (err) {
+      errors++;
+      console.error(`Scheduled monitor check failed for journey ${j.id}:`, (err as Error).message || err);
+    }
+  }
+
+  return {
+    checkedAt: nowIso,
+    totalMonitored: monitored.length,
+    evaluated,
+    skippedInterval,
+    alertsCreated,
+    errors,
+  };
 }
 
 export function startLocalMonitoringScheduler() {
@@ -209,13 +233,7 @@ export function startLocalMonitoringScheduler() {
   const INTERVAL_MS = 15 * 60 * 1000;
   setInterval(async () => {
     try {
-      const nowIso = new Date().toISOString();
-      const monitored = db
-        .prepare('SELECT * FROM journeys WHERE monitoring_enabled = 1 AND departure_iso > ?')
-        .all(nowIso) as Array<any>;
-      for (const j of monitored) {
-        await runMonitorCheckForJourney(j);
-      }
+      await runScheduledMonitoringCycle();
     } catch (err) {
       console.error('Scheduled monitor cycle error:', err);
     }
