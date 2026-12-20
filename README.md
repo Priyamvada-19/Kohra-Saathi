@@ -1,78 +1,94 @@
 # KOHRA SAATHI (कोहरा साथी)
+### Don't Let Fog Decide Your Journey.
 
-### हर सफ़र, थोड़ा और सुरक्षित। · Every journey, a little safer.
+**हर सफ़र, थोड़ा और सुरक्षित। | Every journey, a little safer.**
 
-**An explainable AI-powered winter journey risk intelligence platform for Indian road travel.**
-
-> Fog should be part of the forecast—not a surprise on the road. KOHRA SAATHI helps travellers understand changing journey conditions, see where risk may be higher, and compare departure times before they leave.
+An explainable, AI-powered winter journey risk intelligence platform designed to help travellers understand what they might encounter along an Indian road journey — before they leave.
 
 ![KOHRA SAATHI — winter road journey](src/assets/images/hero_foggy_highway_1797483830319.jpg)
 
-**Built by:** ProsperX
-**Hackathon:** WeMakeDevs AWS Winter Hacks 2026  
+[GitHub Repository](https://github.com/Priyamvada-19/Kohra-Saathi) · WeMakeDevs AWS Winter Hacks 2026 · Built by **ProsperX**
 
 ---
 
-## The problem
+## The idea: A weather forecast isn't a journey forecast.
 
-Winter travel across India can become difficult when fog, poor visibility, changing weather and local road hazards combine. A general weather report may describe conditions for a city, but a traveller needs to know how conditions could change along the route and around the time they expect to reach each stretch.
+Imagine driving from one city to another on a winter morning.
 
-KOHRA SAATHI brings route, forecast and hazard information into one journey-focused view. It is designed to make the available evidence easier to understand—not to promise that a journey is safe.
+Your weather application tells you the conditions at your destination. But what about the highway in between? What happens when visibility changes, weather conditions deteriorate, or a potential hazard appears along the route?
 
-## What KOHRA SAATHI does
+A city-level weather forecast cannot fully answer those questions.
 
-A traveller enters an origin, destination, travel mode and departure time. The platform then:
+**KOHRA SAATHI was built around a different question:**
 
-1. **Builds a route** and divides it into geographic checkpoints.
-2. **Looks up weather information** for route segments and estimates when the traveller may reach each one.
-3. **Calculates an explainable risk assessment** with a deterministic Python engine.
-4. **Shows where conditions may be more concerning** through a route map, segment timeline and factor breakdown.
-5. **Compares alternative departure times** using the forecast relevant to each shifted arrival time.
-6. **Explains the result** through a Gemini-powered travel advisor that is grounded in the assessment rather than allowed to change its scores.
+*What could a traveller encounter along each stretch of their journey, and how might changing departure times affect those conditions?*
 
-## Key features
+Instead of treating a journey as two locations, KOHRA SAATHI treats it as a sequence of changing environmental conditions.
 
-| Capability | What it means for travellers |
+## What the platform does
+
+A traveller enters an origin, destination, travel mode and departure time.
+
+KOHRA SAATHI then:
+
+1. Calculates a drivable route and divides it into geographic checkpoints.
+2. Estimates the traveller's arrival time at individual route segments.
+3. Associates available hourly weather and visibility forecasts with those locations and arrival times.
+4. Evaluates each segment using a deterministic Python risk engine.
+5. Presents risk factors, confidence information, an interactive map and a journey timeline.
+6. Compares alternative departure times using the corresponding shifted forecasts.
+7. Uses Google Gemini to turn structured assessment results into understandable travel guidance.
+
+The result is not another weather dashboard. It is a journey-oriented decision-support experience.
+
+## Features that make KOHRA SAATHI different
+
+| Feature | Engineering behind it |
 |---|---|
-| **India-focused location search** | Search for supported cities, towns, villages, districts and PIN codes. Coverage depends on the selected geocoding provider. |
-| **Route segmentation** | View a journey as checkpoints with distance and estimated arrival times, instead of one city-level forecast. |
-| **Segment-aligned weather** | See available hourly weather and visibility forecast information associated with route segments, including source and freshness context. |
-| **Explainable risk assessment** | Understand the contributing factors behind a segment and overall risk result. |
-| **Fog Confidence Index** | See confidence in the available information separately from the severity of the assessed risk. |
-| **Interactive route map** | Explore route geometry, segment risk markers and reported hazards. |
-| **What-if departure simulator** | Compare the planned departure with alternative times and inspect how conditions may differ along the route. |
-| **Gemini Travel Advisor** | Get plain-language explanations and practical context based on structured assessment results. The advisor does not set or override risk scores. |
-| **10-language interface** | Use English, Hindi, Odia, Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada or Malayalam. |
-| **Account security and saved journeys** | Custom authentication, email OTP verification, password-reset OTPs, journey storage and configurable alerts. |
+| **Route-aware assessment** | Breaks routes into geographic checkpoints rather than relying on a single city-level forecast. |
+| **Explainable risk engine** | Calculates weighted risk scores using five explicitly defined factors. |
+| **Fog Confidence Index** | Separates the severity of assessed conditions from the reliability and completeness of the underlying information. |
+| **What-If Departure Simulator** | Recalculates segment arrival times and compares the forecasts relevant to alternative departure windows. |
+| **Interactive route intelligence** | Visualises route geometry, segment-level risk and reported hazards. |
+| **Gemini Travel Advisor** | Explains structured assessment results without changing deterministic risk scores. |
+| **Multilingual interface** | Supports English and nine Indian languages. |
+| **Secure account management** | Includes password hashing, session authentication, email OTP verification and password-reset flows. |
+| **Saved journeys and alerts** | Supports journey history, configurable risk thresholds and monitoring workflows. |
 
-## How the risk engine works
+## The engineering behind the risk score
 
-KOHRA SAATHI uses a deterministic, weighted model. The five factor values are normalised to a 0–100 scale and combined as follows:
+One of the core design decisions was to avoid making a generative AI model responsible for calculating the actual risk score.
+
+KOHRA SAATHI uses a deterministic, weighted Python risk engine.
+
+The assessment combines five normalised factors:
 
 \[
 R = 0.35V + 0.20W + 0.20H + 0.10T + 0.15L
 \]
 
-| Factor | Weight | What it represents |
+| Factor | Weight | Assessment dimension |
 |---|---:|---|
-| **Visibility (V)** | 35% | Available visibility information for the route segment. |
-| **Weather (W)** | 20% | Relevant weather conditions that may affect the journey. |
-| **Reported hazards (H)** | 20% | Available hazard reports associated with the route. |
-| **Time and environment (T)** | 10% | Time-related and environmental context. |
-| **Historical/local indicators (L)** | 15% | Available local or historical indicators. |
+| V | 35% | Visibility |
+| W | 20% | Weather conditions |
+| H | 20% | Reported hazards |
+| T | 10% | Time and environmental context |
+| L | 15% | Historical and local indicators |
 
-### Risk bands
+### Risk classification
 
-| Score | Assessment |
+| Score | Classification |
 |---:|---|
 | 0–24 | Low |
 | 25–44 | Moderate |
 | 45–69 | High |
 | 70–100 | Very High |
 
-### Risk and confidence are different
+### Why the Fog Confidence Index matters
 
-A high risk score describes the assessed severity of the available conditions. The **Fog Confidence Index** describes how much confidence the system can place in the information used to make that assessment. It considers:
+A risk score without information about the quality of its inputs can create misleading confidence.
+
+That's why KOHRA SAATHI maintains a separate Fog Confidence Index, evaluating information quality through:
 
 - Data freshness
 - Source reliability
@@ -80,69 +96,135 @@ A high risk score describes the assessed severity of the available conditions. T
 - Geographic coverage
 - Agreement between available sources
 
-A route can have a concerning assessment with limited confidence, or a lower assessment supported by stronger information. The interface keeps these ideas separate so that missing or uncertain data is not mistaken for reassurance.
+A high risk score and high confidence are not the same thing.
 
-**Missing data is not treated as zero risk.** When essential inputs are unavailable, the engine returns an explicitly incomplete assessment rather than manufacturing a score.
+**An important design invariant: missing information is never silently interpreted as zero risk.** When essential inputs are unavailable, the engine can return an explicitly incomplete assessment instead of manufacturing a reassuring score.
 
-## What-if departure simulation
+## The What-If Departure Simulator
 
-The simulator compares the planned departure with alternative departure times. It recalculates segment arrival times and uses the forecast relevant to those shifted arrival times. It does not simply reuse the original segment scores.
+A planned departure time is not necessarily the only possible departure time.
 
-When the available data is incomplete or confidence is insufficient, the system can mark a comparison as not comparable instead of presenting an unsupported recommendation.
+The simulator compares the original journey against alternative departure windows. It recalculates segment arrival times and evaluates the forecast relevant to those new arrival times.
 
-## AI is used for explanation—not to invent measurements
+This distinction matters: the application does not simply reuse the original route scores for another departure time.
 
-The Gemini-powered Travel Advisor receives structured journey assessment information and helps explain it in accessible language. The deterministic risk engine remains responsible for the scores and factor calculations. The AI advisor cannot override those scores or create roadside observations that the data providers have not supplied.
+When information is insufficient to make a meaningful comparison, the simulator can identify that limitation rather than presenting an unsupported recommendation.
 
-## Technology stack
+## AI with boundaries: The Gemini Travel Advisor
 
-| Layer | Technologies |
-|---|---|
-| Frontend | React, TypeScript, Vite, custom CSS, i18next / react-i18next |
-| Maps | Leaflet and OpenStreetMap-compatible map tiles |
-| Backend API | Node.js, TypeScript and Express |
-| Risk engine | Python 3.12-compatible, standard-library-based deterministic engine |
-| Local data store | SQLite |
-| AWS data adapter | DynamoDB using AWS SDK for JavaScript v3 |
-| Weather and geocoding | Open-Meteo and configured geocoding providers |
-| Routing | Configurable routing integration, with provider selection and fallback behaviour |
-| AI explanations | Google Gemini via `@google/genai` |
-| Email | Resend for email OTP and password-reset delivery |
-| AWS deployment preparation | AWS SAM, containerized AWS Lambda, API Gateway HTTP API, DynamoDB, Systems Manager Parameter Store, CloudWatch and optional EventBridge scheduling |
+Generative AI is useful for making complex information understandable. It should not be allowed to invent measurements or override an independently calculated assessment.
 
-## Architecture at a glance
+KOHRA SAATHI uses Google Gemini to interpret structured journey assessment results and produce practical explanations.
+
+The responsibilities are deliberately separated:
+
+- **Python risk engine:** Calculates risk and confidence.
+- **Node.js backend:** Coordinates integrations, data access and application logic.
+- **Gemini:** Explains the results in accessible language.
+
+This separation makes the system easier to reason about, debug and test.
+
+## System architecture
 
 ```mermaid
 flowchart TD
-    A[Traveller] --> B[React + TypeScript web app]
-    B --> C[Express API]
-    C --> D[Route and weather integrations]
-    C --> E[Python risk engine]
-    C --> F[Gemini Travel Advisor]
-    C --> G[SQLite local store]
-    C --> H[DynamoDB adapter for AWS]
-    C --> I[Resend email provider]
-    J[AWS API Gateway] --> K[Containerized Lambda]
-    K --> C
-    L[AWS Systems Manager Parameter Store] --> K
-    M[Optional EventBridge schedule] --> N[Monitoring Lambda]
-    N --> H
+    A[Traveller] --> B[React + TypeScript Frontend]
+    B --> C[Node.js + Express API]
+
+    C --> D[Route and Geocoding Integrations]
+    C --> E[Open-Meteo Weather Forecasts]
+    C --> F[Python Deterministic Risk Engine]
+    C --> G[Gemini Travel Advisor]
+    C --> H[Authentication and OTP Services]
+
+    H --> I[Resend Email Provider]
+    C --> J[SQLite Local Data Store]
+    C --> K[DynamoDB Repository Adapter]
+
+    L[Amazon API Gateway HTTP API] --> M[Containerized AWS Lambda]
+    M --> C
+
+    M --> N[AWS Systems Manager Parameter Store]
+    M --> K
+
+    O[Amazon EventBridge - Optional] --> P[Monitoring Lambda]
+    P --> K
 ```
 
-The diagram shows the intended application and AWS deployment design. It does not imply that the AWS resources have already been provisioned.
+The architecture diagram represents the local application and its intended AWS deployment design. The AWS resources shown have not yet been provisioned.
 
-## Run locally
+## Technology stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React, TypeScript, Vite |
+| UI and visualisation | Custom CSS, Leaflet, i18next |
+| Backend | Node.js, Express.js, TypeScript |
+| Risk computation | Python |
+| AI integration | Google Gemini API |
+| Weather data | Open-Meteo |
+| Routing | OSRM with configurable provider integrations |
+| Mapping and geocoding | Leaflet, OpenStreetMap, Nominatim |
+| Authentication | Scrypt password hashing, HMAC-based session authentication |
+| Email delivery | Resend |
+| Local persistence | SQLite |
+| Cloud database integration | Amazon DynamoDB, AWS SDK for JavaScript v3 |
+
+## AWS architecture and cloud-readiness
+
+KOHRA SAATHI was designed with a serverless AWS deployment architecture while keeping local development independent of AWS.
+
+The repository includes:
+
+| AWS component | Intended responsibility |
+|---|---|
+| AWS SAM | Infrastructure as Code and deployment orchestration |
+| AWS Lambda | Containerised API and monitoring functions |
+| AWS Lambda Web Adapter | Runs the existing Express application in the Lambda container environment |
+| Amazon API Gateway HTTP API | Exposes the backend API |
+| Amazon DynamoDB | Cloud persistence across seven application tables |
+| AWS Systems Manager Parameter Store | Secure server-side secret retrieval |
+| Amazon CloudWatch | Application and API logging |
+| Amazon EventBridge | Optional scheduled journey monitoring |
+| AWS Amplify Hosting | Frontend hosting build configuration |
+
+### Engineering decisions
+
+- Node.js 22 and Python 3.12 are packaged together in a multi-stage container.
+- The existing Express application is retained through AWS Lambda Web Adapter rather than rewritten into individual Lambda handlers.
+- A repository abstraction supports SQLite for local development and DynamoDB for the intended cloud environment.
+- IAM roles are scoped to the resources required by each function.
+- DynamoDB uses on-demand billing configuration.
+- Optional scheduled monitoring is disabled by default.
+- Sensitive API credentials are designed to remain server-side and can be retrieved through SSM Parameter Store SecureString parameters.
+
+### Deployment status — transparent disclosure
+
+| Stage | Status |
+|---|---|
+| Full-stack application | Implemented locally |
+| Python risk engine | Implemented locally |
+| SQLite persistence | Implemented locally |
+| DynamoDB repository adapter | Implemented locally |
+| AWS SAM infrastructure | Prepared |
+| Docker Lambda container | Prepared and locally built |
+| SAM template validation | Passed locally |
+| Live AWS deployment | **Not yet deployed** |
+
+The AWS resources described above are deployment targets, not live hosted infrastructure. This distinction is intentional.
+
+## Run KOHRA SAATHI locally
 
 ### Prerequisites
 
 - Node.js 22 or later
-- Python 3.12 recommended for parity with the container runtime
+- Python 3.11 or later
 - npm
 
 ### 1. Clone the repository
 
 ```bash
-git clone --branch phase-6/aws-deployment-preparation https://github.com/Priyamvada-19/Kohra-Saathi.git
+git clone https://github.com/Priyamvada-19/Kohra-Saathi.git
 cd Kohra-Saathi
 ```
 
@@ -154,21 +236,23 @@ npm install
 
 ### 3. Configure environment variables
 
-Copy the example file and edit `.env` locally:
+Copy the example environment file:
 
-**Windows Command Prompt**
-```cmd
-copy .env.example .env
+**Windows PowerShell**
+
+```powershell
+Copy-Item .env.example .env
 ```
 
 **macOS / Linux**
+
 ```bash
 cp .env.example .env
 ```
 
-Review `.env.example` for the supported configuration. Add backend credentials only to the local server environment. Never place private API keys in `VITE_*` variables or commit `.env` files.
+Configure optional backend credentials in `.env` when testing Gemini and Resend integrations.
 
-For local development, use the SQLite data store. Configure the Gemini and Resend credentials only if you want to test those integrations.
+Never commit `.env` or expose server-side credentials through `VITE_*` variables.
 
 ### 4. Start the application
 
@@ -176,87 +260,98 @@ For local development, use the SQLite data store. Configure the Gemini and Resen
 npm run dev
 ```
 
-Open the local address printed in the terminal (the default development port is configured by the server, normally `3000`).
+Open:
 
-## Useful development commands
-
-```bash
-npm run lint          # TypeScript type-check
-npm run build         # Build the frontend into dist/
-npm run test:python   # Run Python risk-engine unit tests
-node infrastructure/validate.mjs  # Run custom infrastructure checks
+```text
+http://localhost:3000
 ```
 
-If Docker and AWS SAM CLI are installed:
+### 5. Development and validation commands
+
+```bash
+npm run lint
+npm run build
+npm run test:python
+node infrastructure/validate.mjs
+```
+
+Additional AWS preparation checks, when Docker and AWS SAM CLI are installed:
 
 ```bash
 docker build -t kohra-saathi:local .
-sam validate --lint --template-file infrastructure/template.yaml --region ap-south-1
+
+sam validate --lint \
+  --template-file infrastructure/template.yaml \
+  --region ap-south-1
 ```
 
-The Docker command builds the backend Lambda container. The Vite frontend is built separately for static hosting.
+## Quality and testing
 
-## AWS deployment readiness
+The repository contains dedicated tests covering different engineering areas:
 
-The repository includes infrastructure and packaging intended for an AWS deployment in `ap-south-1`:
+- Python risk-engine calculations.
+- API integration.
+- Departure simulation.
+- Email OTP and password-reset flows.
+- Multilingual authentication.
+- Authentication and configuration hardening.
+- SQLite and DynamoDB repository behaviour.
+- AWS infrastructure validation.
 
-- **AWS Lambda container image:** Node.js 22 API and monitoring entry points, with Python 3.12 for the risk engine.
-- **Amazon API Gateway HTTP API:** API routing, CORS configuration, throttling and access logging.
-- **Amazon DynamoDB:** seven tables for users, email lookup, OTPs, journeys, assessments, alerts and hazards.
-- **AWS Systems Manager Parameter Store:** server-side SecureString secret loading.
-- **Amazon CloudWatch:** application and API access logs with configured retention.
-- **Amazon EventBridge:** optional scheduled monitoring; disabled by default.
-- **AWS Amplify Hosting:** frontend build configuration in `amplify.yml`.
-
-The SAM template configures on-demand DynamoDB billing, encryption, TTL where applicable, least-privilege execution roles and Point-in-Time Recovery disabled by default. Review `docs/aws-deployment.md` before any deployment and configure real environment-specific values and secrets.
-
-### Deployment status — read this carefully
-
-| Status | Details |
-|---|---|
-| **Implemented locally** | Frontend, Express API, Python risk engine, SQLite development store, DynamoDB repository adapter, authentication, OTP flows, weather/routing integrations, simulator, Gemini explanations and multilingual UI. |
-| **Infrastructure prepared** | SAM template, Dockerfile, `.dockerignore`, DynamoDB table definitions, Lambda configuration, SSM secret loading, monitoring handler and Amplify build specification. |
-| **Validated locally** | The SAM template passed `sam validate --lint` in the development workflow. Other build and test commands are documented above; run them against the exact commit you evaluate. |
-| **Deployed to AWS** | **Not deployed. No live AWS resources or public AWS-hosted API are claimed by this repository.** |
-
-## Responsible use and limitations
-
-KOHRA SAATHI is a decision-support tool, not an emergency service or a substitute for official travel advisories and on-road judgement.
-
-- Weather-provider visibility is forecast or model information; it is **not a live roadside visibility measurement**.
-- Route and weather coverage depend on the configured providers and their availability.
-- User-reported hazards may be unverified and should not be treated as confirmed incidents.
-- A risk score is **not an accident probability**, a guarantee of safety, or a command to travel or not travel.
-- Incomplete or stale inputs can reduce assessment confidence; the platform is designed to disclose missing information rather than silently fill it with reassuring values.
-- Travellers should follow official advisories, road signs and local authorities, and make their own judgement before and during a journey.
+The test suites are intended to verify both the application behaviour and important architectural assumptions. Run the commands above against the current checkout to reproduce the results.
 
 ## Project structure
 
 ```text
-kohra-saathi/
+Kohra-Saathi/
 ├── src/
-│   ├── components/       # Route map, assessment, timeline, simulator, advisor
-│   ├── i18n/              # Language setup and 10 locale dictionaries
-│   ├── pages/             # Landing, authentication and dashboard pages
-│   ├── services/          # Frontend API client
-│   └── assets/            # Project imagery
+│   ├── components/       # Route map, simulator, risk panels, advisor
+│   ├── pages/             # Landing, authentication and dashboard
+│   ├── i18n/              # 10 language configurations
+│   ├── services/          # Frontend API integration
+│   └── assets/            # Images and visual assets
+│
 ├── backend/
 │   ├── src/
-│   │   ├── handlers/      # Scheduled monitoring Lambda entry point
-│   │   ├── risk_engine/   # Python risk and confidence engine
-│   │   └── server/        # Auth, stores, integrations and monitoring
-│   └── tests/             # Python and backend test suites
-├── infrastructure/       # AWS SAM template and custom validator
-├── docs/                 # Architecture and AWS deployment guide
-├── Dockerfile            # Node.js + Python Lambda container
-├── amplify.yml           # Amplify frontend build specification
-└── server.ts             # Express application entry point
+│   │   ├── risk_engine/   # Deterministic Python risk engine
+│   │   ├── handlers/      # Monitoring Lambda handler
+│   │   └── server/        # Auth, database and integrations
+│   └── tests/             # Backend and risk-engine tests
+│
+├── infrastructure/        # AWS SAM template and validator
+├── docs/                  # Architecture and AWS deployment runbook
+├── Dockerfile             # Lambda container packaging
+├── amplify.yml            # AWS Amplify build specification
+├── .env.example           # Environment configuration template
+├── server.ts              # Express application entry point
+└── README.md
 ```
 
-## Acknowledgements
+## Responsible use and limitations
 
-KOHRA SAATHI brings together open mapping and weather data ecosystems, cloud-native deployment tooling and AI-assisted explanations. Please review the relevant provider terms and attribution requirements when operating or deploying the application.
+KOHRA SAATHI is a journey decision-support platform, not an emergency service or a guarantee of safe travel.
+
+- Forecast visibility is not a live roadside visibility measurement.
+- Weather and route coverage depend on external data providers.
+- User-reported hazards may be unverified.
+- A risk score is not an accident probability.
+- Missing, stale or incomplete information can reduce assessment confidence.
+
+Travellers should continue to follow official advisories, road signs and local authorities and exercise their own judgement.
+
+## Why we built it
+
+The most interesting engineering challenges aren't always about building something that uses the newest technology. Sometimes they are about making existing information more useful, more explainable and more responsible.
+
+KOHRA SAATHI started with a simple observation: travellers need more than a weather report for their destination. They need context about the journey in between.
+
+We built this project to explore how deterministic computation, real-world data, AI-assisted explanations and cloud-native architecture can work together to address that problem.
+
+**Because a journey should be remembered for its destination, not for the risks nobody warned you about.**
 
 ---
 
-**KOHRA SAATHI — हर सफ़र, थोड़ा और सुरक्षित।**
+**KOHRA SAATHI (कोहरा साथी)**  
+*Don't Let Fog Decide Your Journey.*
+
+Built by **ProsperX** for WeMakeDevs AWS Winter Hacks 2026.
